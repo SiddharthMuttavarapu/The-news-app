@@ -1,10 +1,7 @@
 import { NextResponse } from "next/server";
 import {
-  createServerSupabase,
-  createServiceRoleClient,
-  isSupabaseAdminConfigured,
-  isSupabaseServerConfigured,
-  resolveAdminProfileForUser,
+  requireAdminApiContext,
+  writeAuditLog,
 } from "@/lib/supabase/server";
 import type { AdminTier } from "@/types/database";
 
@@ -13,52 +10,30 @@ interface InviteRequestBody {
   fullName: string;
   tier: AdminTier;
   clubId?: string | null;
+  club_id?: string | null;
   canAdd: boolean;
   canEdit: boolean;
   canDelete: boolean;
 }
 
 export async function POST(request: Request) {
-  if (!isSupabaseServerConfigured() || !isSupabaseAdminConfigured()) {
-    return NextResponse.json(
-      {
-        error:
-          "Server Supabase credentials (including SUPABASE_SERVICE_ROLE_KEY) are not configured.",
-      },
-      { status: 500 }
-    );
-  }
-
   try {
-    const supabase = await createServerSupabase();
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser();
-
-    if (authError || !user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const auth = await requireAdminApiContext();
+    if (!auth.ok) {
+      return auth.response;
     }
 
-    // Fetch caller's admin profile
-    const { profile: caller, reason } = await resolveAdminProfileForUser(
-      supabase,
-      user
-    );
+    const { profile: caller, adminClient } = auth;
 
-    if (!caller) {
+    // Tier 2 and Tier 4 must receive 403 Forbidden
+    if (caller.tier === 2 || caller.tier === 4) {
       return NextResponse.json(
-        {
-          error: `Forbidden: No active admin profile found (${
-            reason ?? "unauthorized"
-          }).`,
-        },
+        { error: "Forbidden: Tier 2 and Tier 4 admins cannot invite users." },
         { status: 403 }
       );
     }
 
     const body = (await request.json()) as InviteRequestBody;
-
     const email = body.email?.trim().toLowerCase();
     const fullName = body.fullName?.trim();
     const targetTier = body.tier;
@@ -70,13 +45,23 @@ export async function POST(request: Request) {
       );
     }
 
-    // Enforce strict 4-Tier Invite Hierarchy
     let resolvedClubId: string | null = null;
     let canAdd = Boolean(body.canAdd);
     let canEdit = Boolean(body.canEdit);
     let canDelete = Boolean(body.canDelete);
 
     if (caller.tier === 1) {
+      // Tier 1 can invite Tier 1, 2, or 3
+      if (![1, 2, 3].includes(targetTier)) {
+        return NextResponse.json(
+          {
+            error:
+              "Forbidden: Tier 1 Super Admins can only invite Tier 1, Tier 2, or Tier 3 admins.",
+          },
+          { status: 403 }
+        );
+      }
+
       if (targetTier === 1) {
         resolvedClubId = null;
         canAdd = true;
@@ -84,24 +69,27 @@ export async function POST(request: Request) {
         canDelete = true;
       } else if (targetTier === 2) {
         resolvedClubId = null;
-      } else if (targetTier === 3 || targetTier === 4) {
-        if (!body.clubId) {
+      } else if (targetTier === 3) {
+        const requestedClubId = body.clubId ?? body.club_id ?? null;
+        if (!requestedClubId) {
           return NextResponse.json(
-            { error: "Club assignment is required for Tier 3 and Tier 4 admins." },
+            { error: "Club assignment is required for Tier 3 Club Leads." },
             { status: 400 }
           );
         }
-        resolvedClubId = body.clubId;
-        if (targetTier === 3) {
-          canAdd = true;
-          canEdit = true;
-          canDelete = true;
-        }
+        resolvedClubId = requestedClubId;
+        canAdd = true;
+        canEdit = true;
+        canDelete = true;
       }
     } else if (caller.tier === 3) {
+      // Tier 3 can ONLY invite Tier 4, and server MUST force club_id = caller.club_id
       if (targetTier !== 4) {
         return NextResponse.json(
-          { error: "Tier 3 Club Leads can only invite Tier 4 Club Sub-Admins." },
+          {
+            error:
+              "Forbidden: Tier 3 Club Leads can only invite Tier 4 Club Sub-Admins.",
+          },
           { status: 403 }
         );
       }
@@ -111,18 +99,15 @@ export async function POST(request: Request) {
           { status: 403 }
         );
       }
-      // Strictly lock Tier 4 to the Club Lead's own club
+      // Strictly ignore any club_id / clubId supplied in request body
       resolvedClubId = caller.club_id;
     } else {
-      return NextResponse.json(
-        { error: "Tier 2 and Tier 4 admins cannot invite users." },
-        { status: 403 }
-      );
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    const adminClient = createServiceRoleClient();
     const siteUrl =
-      process.env.NEXT_PUBLIC_SITE_URL || new URL(request.url).origin;
+      process.env.NEXT_PUBLIC_SITE_URL?.trim().replace(/\/+$/, "") ||
+      new URL(request.url).origin;
     const redirectTo = `${siteUrl}/auth/callback?next=/admin`;
 
     // Check if email already has an admin_profile
@@ -153,7 +138,6 @@ export async function POST(request: Request) {
       });
 
     if (inviteErr) {
-      // Fallback: user may already exist in auth.users; generate a magic link
       const { data: linkData, error: linkErr } =
         await adminClient.auth.admin.generateLink({
           type: "magiclink",
@@ -174,7 +158,7 @@ export async function POST(request: Request) {
       authUserId = inviteData.user?.id ?? null;
     }
 
-    // 2. Insert admin_profiles record (triggers automatic INVITE_USER audit log!)
+    // 2. Insert admin_profiles record
     const { data: insertedProfile, error: insertErr } = await adminClient
       .from("admin_profiles")
       .insert({
@@ -192,12 +176,34 @@ export async function POST(request: Request) {
       .select("*, club:clubs(*)")
       .single();
 
-    if (insertErr) {
+    if (insertErr || !insertedProfile) {
       return NextResponse.json(
-        { error: `Failed to save admin profile: ${insertErr.message}` },
+        {
+          error: `Failed to save admin profile: ${
+            insertErr?.message ?? "Unknown error"
+          }`,
+        },
         { status: 500 }
       );
     }
+
+    // 3. Immutable audit log entry via service role client
+    await writeAuditLog({
+      adminClient,
+      actor: caller,
+      actionType: "INVITE_USER",
+      actionSummary: `Invited ${email} as Tier ${targetTier} admin`,
+      clubId: resolvedClubId,
+      target: email,
+      metadata: {
+        invited_profile_id: insertedProfile.id,
+        invited_email: email,
+        invited_tier: targetTier,
+        can_add: canAdd,
+        can_edit: canEdit,
+        can_delete: canDelete,
+      },
+    });
 
     return NextResponse.json({
       profile: insertedProfile,
@@ -211,4 +217,3 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
-

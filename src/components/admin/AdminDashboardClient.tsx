@@ -29,9 +29,7 @@ import type {
 import {
   computeEventStatus,
   formatEditorialDateTime,
-  slugify,
 } from "@/lib/event-status";
-import { createClient } from "@/lib/supabase/client";
 import { StatusPill } from "@/components/StatusPill";
 import { EventEditorModal } from "@/components/admin/EventEditorModal";
 
@@ -64,9 +62,9 @@ export function AdminDashboardClient({
   const isTier1 = profile.tier === 1;
   const isTier3 = profile.tier === 3;
 
-  const canAdd = isTier1 || isTier3 || profile.can_add;
-  const canEdit = isTier1 || isTier3 || profile.can_edit;
-  const canDelete = isTier1 || isTier3 || profile.can_delete;
+  const canAdd = Boolean(profile.can_add);
+  const canEdit = Boolean(profile.can_edit);
+  const canDelete = Boolean(profile.can_delete);
   const canInvite = isTier1 || isTier3;
 
   const [activeTab, setActiveTab] = useState<AdminTab>("events");
@@ -128,8 +126,7 @@ export function AdminDashboardClient({
   ];
 
   const handleSignOut = async () => {
-    const supabase = createClient();
-    await supabase.auth.signOut();
+    await fetch("/api/auth/logout", { method: "POST" });
     router.push("/admin/login");
     router.refresh();
   };
@@ -144,46 +141,36 @@ export function AdminDashboardClient({
       return;
     }
 
-    const supabase = createClient();
-    const { error } = await supabase
-      .from("events")
-      .update({
-        is_deleted: true,
-        deleted_at: new Date().toISOString(),
-        deleted_by: profile.id,
-        updated_by: profile.id,
-      })
-      .eq("id", ev.id);
+    const res = await fetch(`/api/admin/events/${ev.id}`, {
+      method: "DELETE",
+    });
 
-    if (!error) {
+    if (res.ok) {
+      const data = (await res.json().catch(() => ({}))) as {
+        deleted_at?: string;
+      };
       setEvents((prev) =>
         prev.map((item) =>
           item.id === ev.id
             ? {
                 ...item,
                 is_deleted: true,
-                deleted_at: new Date().toISOString(),
+                deleted_at: data.deleted_at ?? new Date().toISOString(),
               }
             : item
         )
       );
+      router.refresh();
     }
   };
 
   const handleRestore = async (ev: CampusEvent) => {
     if (!isTier1) return;
-    const supabase = createClient();
-    const { error } = await supabase
-      .from("events")
-      .update({
-        is_deleted: false,
-        deleted_at: null,
-        deleted_by: null,
-        updated_by: profile.id,
-      })
-      .eq("id", ev.id);
+    const res = await fetch(`/api/admin/events/${ev.id}/restore`, {
+      method: "POST",
+    });
 
-    if (!error) {
+    if (res.ok) {
       setEvents((prev) =>
         prev.map((item) =>
           item.id === ev.id
@@ -191,6 +178,7 @@ export function AdminDashboardClient({
             : item
         )
       );
+      router.refresh();
     }
   };
 
@@ -245,27 +233,31 @@ export function AdminDashboardClient({
     setCreatingClub(true);
 
     try {
-      const supabase = createClient();
-      const { data, error } = await supabase
-        .from("clubs")
-        .insert({
+      const res = await fetch("/api/admin/clubs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
           name: clubName.trim(),
-          slug: slugify(clubName),
           short_code: clubShortCode.trim().toUpperCase(),
           description: clubDescription.trim() || null,
-        })
-        .select("*")
-        .single();
+        }),
+      });
 
-      if (error) {
-        setClubError(error.message);
-      } else if (data) {
+      const data = (await res.json().catch(() => ({}))) as {
+        club?: Club;
+        error?: string;
+      };
+
+      if (!res.ok || !data.club) {
+        setClubError(data.error ?? "Failed to add club.");
+      } else {
         setClubs((prev) =>
-          [...prev, data as Club].sort((a, b) => a.name.localeCompare(b.name))
+          [...prev, data.club!].sort((a, b) => a.name.localeCompare(b.name))
         );
         setClubName("");
         setClubShortCode("");
         setClubDescription("");
+        router.refresh();
       }
     } catch (err) {
       setClubError(err instanceof Error ? err.message : "Failed to add club.");
@@ -679,7 +671,6 @@ export function AdminDashboardClient({
                 >
                   <option value={2}>Tier 2 · Core Team Staff (Global)</option>
                   <option value={3}>Tier 3 · Club Lead (1 Club)</option>
-                  <option value={4}>Tier 4 · Club Sub-Admin (1 Club)</option>
                   <option value={1}>Tier 1 · Super Admin (Full Access)</option>
                 </select>
               </div>

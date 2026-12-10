@@ -32,8 +32,9 @@ export async function proxy(request: NextRequest) {
         cookiesToSet.forEach(({ name, value, options }) =>
           response.cookies.set(name, value, {
             ...options,
-            // @supabase/ssr browser client reads session cookies via document.cookie
-            httpOnly: false,
+            httpOnly: true,
+            secure: process.env.NODE_ENV === "production",
+            sameSite: "lax",
           })
         );
       },

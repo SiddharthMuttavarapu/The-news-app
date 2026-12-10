@@ -36,9 +36,10 @@ A full-stack, mobile-first Campus News & Events newsroom for **Amrita Vishwa Vid
 
 1. Create a new project in [Supabase](https://supabase.com/).
 2. Open the **SQL Editor** in your Supabase Dashboard and run the migrations in order:
-   1. `supabase/migrations/001_initial_schema.sql` (tables, 4-tier RLS policies, auth user link trigger, and tamper-proof audit log triggers)
+   1. `supabase/migrations/001_initial_schema.sql` (tables, 4-tier RLS policies, auth user link trigger, and audit logbook schema)
    2. `supabase/migrations/002_storage_setup.sql` (creates `campus-media` bucket + club-scoped Storage RLS)
-   3. `supabase/seed.sql` (inserts 6 Amrita Chennai clubs + 7 realistic Upcoming & Completed demo threads)
+   3. `supabase/migrations/003_server_audit_immutability.sql` (drops duplicate triggers in favor of server-side API audit logging and blocks `UPDATE`/`DELETE` on `audit_logs`)
+   4. `supabase/seed.sql` (inserts 6 Amrita Chennai clubs + 7 realistic Upcoming & Completed demo threads)
 3. Copy your credentials from **Project Settings -> API** into `.env.local`:
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`

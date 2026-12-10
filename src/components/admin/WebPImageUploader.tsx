@@ -3,7 +3,6 @@
 import { useState } from "react";
 import imageCompression from "browser-image-compression";
 import { Upload, X, Loader2, CheckCircle2 } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
 
 interface WebPImageUploaderProps {
   clubId: string;
@@ -38,7 +37,6 @@ export function WebPImageUploader({
     setUploading(true);
 
     try {
-      const supabase = createClient();
       const uploadedUrls: string[] = [];
       let totalOriginalKb = 0;
       let totalCompressedKb = 0;
@@ -60,28 +58,30 @@ export function WebPImageUploader({
 
         totalCompressedKb += Math.round(compressed.size / 1024);
 
-        const fileName = `${folder}-${Date.now()}-${Math.random()
-          .toString(36)
-          .slice(2, 7)}.webp`;
-        const storagePath = `${safeClub}/${safeSlug}/${fileName}`;
+        const formData = new FormData();
+        formData.append(
+          "file",
+          new File([compressed], `${folder}.webp`, { type: "image/webp" })
+        );
+        formData.append("clubId", safeClub);
+        formData.append("eventSlug", safeSlug);
+        formData.append("folder", folder);
 
-        const { error: uploadError } = await supabase.storage
-          .from("campus-media")
-          .upload(storagePath, compressed, {
-            cacheControl: "31536000",
-            contentType: "image/webp",
-            upsert: false,
-          });
+        const res = await fetch("/api/admin/upload", {
+          method: "POST",
+          body: formData,
+        });
 
-        if (uploadError) {
-          throw new Error(uploadError.message);
+        const data = (await res.json().catch(() => ({}))) as {
+          url?: string;
+          error?: string;
+        };
+
+        if (!res.ok || !data.url) {
+          throw new Error(data.error ?? "Upload failed.");
         }
 
-        const { data: publicData } = supabase.storage
-          .from("campus-media")
-          .getPublicUrl(storagePath);
-
-        uploadedUrls.push(publicData.publicUrl);
+        uploadedUrls.push(data.url);
       }
 
       if (multiple) {
@@ -219,4 +219,3 @@ export function WebPImageUploader({
     </div>
   );
 }
-

@@ -11,7 +11,6 @@ import {
   type WinnerEntry,
 } from "@/types/database";
 import { slugify } from "@/lib/event-status";
-import { createClient } from "@/lib/supabase/client";
 import { WebPImageUploader } from "@/components/admin/WebPImageUploader";
 
 interface EventEditorModalProps {
@@ -139,7 +138,6 @@ export function EventEditorModal({
     setSaving(true);
 
     try {
-      const supabase = createClient();
       const cleanedWinners = winnersList.filter(
         (w) => w.position.trim() || w.name.trim()
       );
@@ -161,35 +159,29 @@ export function EventEditorModal({
         winners_list: hasRecap ? cleanedWinners : [],
         during_photos: hasRecap ? duringPhotos : [],
         after_photos: hasRecap ? afterPhotos : [],
-        recap_published_at: hasRecap
-          ? editingEvent?.recap_published_at ?? new Date().toISOString()
-          : null,
-        updated_by: profile.id,
       };
 
-      if (editingEvent) {
-        const { data, error: updateErr } = await supabase
-          .from("events")
-          .update(payload)
-          .eq("id", editingEvent.id)
-          .select("*, club:clubs(*)")
-          .single();
+      const res = await fetch(
+        editingEvent
+          ? `/api/admin/events/${editingEvent.id}`
+          : "/api/admin/events",
+        {
+          method: editingEvent ? "PATCH" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        }
+      );
 
-        if (updateErr) throw new Error(updateErr.message);
-        onSaved(data as CampusEvent);
-      } else {
-        const { data, error: insertErr } = await supabase
-          .from("events")
-          .insert({
-            ...payload,
-            created_by: profile.id,
-          })
-          .select("*, club:clubs(*)")
-          .single();
+      const data = (await res.json().catch(() => ({}))) as {
+        event?: CampusEvent;
+        error?: string;
+      };
 
-        if (insertErr) throw new Error(insertErr.message);
-        onSaved(data as CampusEvent);
+      if (!res.ok || !data.event) {
+        throw new Error(data.error ?? "Failed to save event.");
       }
+
+      onSaved(data.event);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save event.");
       setSaving(false);

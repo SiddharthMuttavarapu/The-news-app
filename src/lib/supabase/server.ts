@@ -5,7 +5,8 @@ import {
   type User,
 } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
-import type { AdminProfile, Club } from "@/types/database";
+import { NextResponse } from "next/server";
+import type { AdminProfile, AuditActionType, Club } from "@/types/database";
 
 function getNormalizedPublicConfig() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim().replace(/\/+$/, "");
@@ -48,7 +49,9 @@ export async function createServerSupabase(): Promise<SupabaseClient> {
           cookiesToSet.forEach(({ name, value, options }) =>
             cookieStore.set(name, value, {
               ...options,
-              httpOnly: false,
+              httpOnly: true,
+              secure: process.env.NODE_ENV === "production",
+              sameSite: "lax",
             })
           );
         } catch {
@@ -183,4 +186,124 @@ export async function resolveAdminProfileForUser(
     profile: null,
     reason: useServiceRole ? "profile_not_found" : "service_key_missing",
   };
+}
+
+export type RequireAdminResult =
+  | { ok: true; profile: AdminProfile; adminClient: SupabaseClient }
+  | { ok: false; response: NextResponse };
+
+/**
+ * Shared server-side guard for all `/api/admin/*` route handlers.
+ * Verifies the httpOnly session cookie via `auth.getUser()`, resolves the
+ * active `admin_profiles` row, and returns a service-role client for mutations.
+ */
+export async function requireAdminApiContext(): Promise<RequireAdminResult> {
+  if (!isSupabaseServerConfigured() || !isSupabaseAdminConfigured()) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        {
+          error:
+            "Server Supabase credentials (including SUPABASE_SERVICE_ROLE_KEY) are not configured.",
+        },
+        { status: 500 }
+      ),
+    };
+  }
+
+  const supabase = await createServerSupabase();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return {
+      ok: false,
+      response: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+    };
+  }
+
+  const { profile, reason } = await resolveAdminProfileForUser(supabase, user);
+
+  if (!profile) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        {
+          error: `Forbidden: No active admin profile found (${
+            reason ?? "unauthorized"
+          }).`,
+        },
+        { status: 403 }
+      ),
+    };
+  }
+
+  return {
+    ok: true,
+    profile,
+    adminClient: createServiceRoleClient(),
+  };
+}
+
+export interface WriteAuditLogInput {
+  adminClient: SupabaseClient;
+  actor: AdminProfile;
+  actionType: AuditActionType;
+  actionSummary: string;
+  clubId?: string | null;
+  eventId?: string | null;
+  target?: string;
+  metadata?: Record<string, unknown>;
+}
+
+/**
+ * Inserts an immutable audit log row via `createServiceRoleClient()`,
+ * recording the acting admin, their sponsor (`invited_by`), action, target, and summary.
+ */
+export async function writeAuditLog({
+  adminClient,
+  actor,
+  actionType,
+  actionSummary,
+  clubId = null,
+  eventId = null,
+  target,
+  metadata = {},
+}: WriteAuditLogInput): Promise<void> {
+  let sponsor: Pick<AdminProfile, "id" | "full_name" | "email"> | null = null;
+
+  if (actor.invited_by) {
+    const { data: sponsorData } = await adminClient
+      .from("admin_profiles")
+      .select("id, full_name, email")
+      .eq("id", actor.invited_by)
+      .maybeSingle();
+    if (sponsorData) {
+      sponsor = sponsorData as Pick<AdminProfile, "id" | "full_name" | "email">;
+    }
+  }
+
+  const { error } = await adminClient.from("audit_logs").insert({
+    actor_id: actor.id,
+    actor_name: actor.full_name,
+    actor_email: actor.email,
+    invited_by_id: sponsor?.id ?? actor.invited_by ?? null,
+    invited_by_name: sponsor?.full_name ?? null,
+    invited_by_email: sponsor?.email ?? null,
+    club_id: clubId,
+    event_id: eventId,
+    action_type: actionType,
+    action_summary: actionSummary,
+    metadata: {
+      actor_tier: actor.tier,
+      ...(target ? { target } : {}),
+      ...metadata,
+    },
+  });
+
+  if (error) {
+    console.error("[audit_logs] Failed to insert audit record:", error.message);
+  }
 }
