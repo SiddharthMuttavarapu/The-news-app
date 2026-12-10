@@ -1,0 +1,107 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #FAF9F6;
+  --bg-card: #FFFFFF;
+  --bg-subtle: #F3F0EA;
+  --border-hairline: #E5E2DC;
+  --text-ink: #111111;
+  --text-muted: #57534E;
+  --accent-crimson: #9E1B32;
+  --accent-amber: #B45309;
+  --status-open-bg: #ECFDF5;
+  --status-open-text: #065F46;
+  --status-open-border: #A7F3D0;
+  --status-tonight-bg: #FEF3C7;
+  --status-tonight-text: #92400E;
+  --status-tonight-border: #FDE68A;
+  --status-closed-bg: #F4F4F5;
+  --status-closed-text: #52525B;
+  --status-closed-border: #E4E4E7;
+  --status-completed-bg: #FDF2F4;
+  --status-completed-text: #9E1B32;
+  --status-completed-border: #F5C2CB;
+}
+
+html.dark {
+  --bg-canvas: #121212;
+  --bg-card: #1C1C1E;
+  --bg-subtle: #242428;
+  --border-hairline: #2C2C2E;
+  --text-ink: #F4F4F5;
+  --text-muted: #A1A1AA;
+  --accent-crimson: #E11D48;
+  --accent-amber: #F59E0B;
+  --status-open-bg: rgba(16, 185, 129, 0.14);
+  --status-open-text: #34D399;
+  --status-open-border: rgba(52, 211, 153, 0.28);
+  --status-tonight-bg: rgba(245, 158, 11, 0.16);
+  --status-tonight-text: #FBBF24;
+  --status-tonight-border: rgba(245, 158, 11, 0.35);
+  --status-closed-bg: rgba(161, 161, 170, 0.14);
+  --status-closed-text: #A1A1AA;
+  --status-closed-border: rgba(161, 161, 170, 0.25);
+  --status-completed-bg: rgba(225, 29, 72, 0.15);
+  --status-completed-text: #FB7185;
+  --status-completed-border: rgba(225, 29, 72, 0.35);
+}
+
+@theme inline {
+  --font-display: var(--font-space-grotesk), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-ink);
+  font-family: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.font-display {
+  font-family: var(--font-space-grotesk), ui-sans-serif, system-ui, sans-serif;
+}
+
+.font-mono-meta {
+  font-family: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
+}
+
+/* Tactile newsroom hairline utilities */
+.news-card {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-hairline);
+}
+
+.news-border {
+  border-color: var(--border-hairline);
+}
+
+/* Custom crisp scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-canvas);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-hairline);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
