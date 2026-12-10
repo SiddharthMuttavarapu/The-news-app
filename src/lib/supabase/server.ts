@@ -7,23 +7,30 @@ import {
 import { cookies } from "next/headers";
 import type { AdminProfile, Club } from "@/types/database";
 
+function getNormalizedPublicConfig() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim().replace(/\/+$/, "");
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
+  return { url, anonKey };
+}
+
+function getNormalizedAdminConfig() {
+  const { url } = getNormalizedPublicConfig();
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  return { url, serviceKey };
+}
+
 export function isSupabaseServerConfigured(): boolean {
-  return Boolean(
-    process.env.NEXT_PUBLIC_SUPABASE_URL &&
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-  );
+  const { url, anonKey } = getNormalizedPublicConfig();
+  return Boolean(url && anonKey);
 }
 
 export function isSupabaseAdminConfigured(): boolean {
-  return Boolean(
-    process.env.NEXT_PUBLIC_SUPABASE_URL &&
-      process.env.SUPABASE_SERVICE_ROLE_KEY
-  );
+  const { url, serviceKey } = getNormalizedAdminConfig();
+  return Boolean(url && serviceKey);
 }
 
 export async function createServerSupabase(): Promise<SupabaseClient> {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const { url, anonKey } = getNormalizedPublicConfig();
 
   if (!url || !anonKey) {
     throw new Error("Supabase server environment variables are not configured.");
@@ -53,8 +60,7 @@ export async function createServerSupabase(): Promise<SupabaseClient> {
 }
 
 export function createServiceRoleClient(): SupabaseClient {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const { url, serviceKey } = getNormalizedAdminConfig();
 
   if (!url || !serviceKey) {
     throw new Error(

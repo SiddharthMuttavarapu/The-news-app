@@ -1,12 +1,11 @@
 "use client";
 
 import { Suspense, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { Lock, Mail, ArrowRight, AlertCircle, CheckCircle2 } from "lucide-react";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 
 function AdminLoginForm() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const authErrorParam = searchParams.get("error");
   const reasonParam = searchParams.get("reason");
@@ -35,21 +34,27 @@ function AdminLoginForm() {
     setLoading(true);
 
     try {
-      const supabase = createClient();
-      const { error: signInErr } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: email.trim(),
+          password,
+        }),
       });
 
-      if (signInErr) {
-        setSubmitError(signInErr.message);
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+      };
+
+      if (!res.ok || !data.ok) {
+        setSubmitError(data.error ?? "Authentication failed.");
         setLoading(false);
         return;
       }
 
-      router.refresh();
-      router.push("/admin");
-      setLoading(false);
+      window.location.assign("/admin");
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : "Authentication failed.");
       setLoading(false);
