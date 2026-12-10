@@ -30,7 +30,11 @@ export async function proxy(request: NextRequest) {
           },
         });
         cookiesToSet.forEach(({ name, value, options }) =>
-          response.cookies.set(name, value, options)
+          response.cookies.set(name, value, {
+            ...options,
+            // @supabase/ssr browser client reads session cookies via document.cookie
+            httpOnly: false,
+          })
         );
       },
     },
@@ -43,5 +47,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/admin/:path*", "/auth/:path*", "/api/admin/:path*"],
+  matcher: ["/admin", "/admin/:path*", "/auth/:path*", "/api/admin/:path*"],
 };

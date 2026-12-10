@@ -41,11 +41,18 @@ export async function POST(request: Request) {
     }
 
     // Fetch caller's admin profile
-    const caller = await resolveAdminProfileForUser(supabase, user);
+    const { profile: caller, reason } = await resolveAdminProfileForUser(
+      supabase,
+      user
+    );
 
     if (!caller) {
       return NextResponse.json(
-        { error: "Forbidden: No active admin profile found." },
+        {
+          error: `Forbidden: No active admin profile found (${
+            reason ?? "unauthorized"
+          }).`,
+        },
         { status: 403 }
       );
     }

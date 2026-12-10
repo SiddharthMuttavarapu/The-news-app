@@ -9,25 +9,29 @@ function AdminLoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const authErrorParam = searchParams.get("error");
+  const reasonParam = searchParams.get("reason");
 
   const [mode, setMode] = useState<"password" | "magic">("password");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [magicSent, setMagicSent] = useState(false);
+
+  const urlError =
     authErrorParam === "unauthorized"
       ? "Your account does not hold an active Newsroom invite."
       : authErrorParam === "auth_callback_failed"
       ? "Invite or magic link expired. Ask a Tier 1 or Tier 3 admin for a fresh link."
-      : null
-  );
-  const [magicSent, setMagicSent] = useState(false);
+      : null;
+
+  const error = submitError ?? urlError;
 
   const configured = isSupabaseConfigured();
 
   const handlePasswordSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
+    setSubmitError(null);
     setLoading(true);
 
     try {
@@ -38,22 +42,23 @@ function AdminLoginForm() {
       });
 
       if (signInErr) {
-        setError(signInErr.message);
+        setSubmitError(signInErr.message);
         setLoading(false);
         return;
       }
 
       router.refresh();
       router.push("/admin");
+      setLoading(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Authentication failed.");
+      setSubmitError(err instanceof Error ? err.message : "Authentication failed.");
       setLoading(false);
     }
   };
 
   const handleMagicLink = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
+    setSubmitError(null);
     setMagicSent(false);
     setLoading(true);
 
@@ -69,12 +74,12 @@ function AdminLoginForm() {
       });
 
       if (otpErr) {
-        setError(otpErr.message);
+        setSubmitError(otpErr.message);
       } else {
         setMagicSent(true);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to send link.");
+      setSubmitError(err instanceof Error ? err.message : "Failed to send link.");
     } finally {
       setLoading(false);
     }
@@ -139,7 +144,7 @@ function AdminLoginForm() {
             type="button"
             onClick={() => {
               setMode("password");
-              setError(null);
+              setSubmitError(null);
             }}
             className="font-mono-meta py-1.5 text-[11px] font-medium uppercase tracking-wider transition-colors cursor-pointer"
             style={{
@@ -159,7 +164,7 @@ function AdminLoginForm() {
             type="button"
             onClick={() => {
               setMode("magic");
-              setError(null);
+              setSubmitError(null);
             }}
             className="font-mono-meta py-1.5 text-[11px] font-medium uppercase tracking-wider transition-colors cursor-pointer"
             style={{
@@ -180,7 +185,14 @@ function AdminLoginForm() {
         {error && (
           <div className="mb-4 flex items-start gap-2 border border-red-300 bg-red-50 p-3 text-xs text-red-800 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{error}</span>
+            <div className="space-y-1">
+              <p>{error}</p>
+              {authErrorParam === "unauthorized" && reasonParam && !submitError && (
+                <p className="font-mono-meta text-[11px] break-all opacity-90">
+                  Reason: <code>{reasonParam}</code>
+                </p>
+              )}
+            </div>
           </div>
         )}
 

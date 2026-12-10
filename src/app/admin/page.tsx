@@ -16,24 +16,33 @@ import { AdminDashboardClient } from "@/components/admin/AdminDashboardClient";
 
 export const dynamic = "force-dynamic";
 
+function redirectUnauthorized(reason: string): never {
+  redirect(`/admin/login?error=unauthorized&reason=${encodeURIComponent(reason)}`);
+}
+
 export default async function AdminPage() {
   if (!isSupabaseServerConfigured()) {
-    redirect("/admin/login");
+    redirectUnauthorized("supabase_env_missing");
   }
 
   const supabase = await createServerSupabase();
   const {
     data: { user },
+    error: getUserError,
   } = await supabase.auth.getUser();
 
-  if (!user) {
-    redirect("/admin/login");
+  if (getUserError) {
+    redirectUnauthorized(`getUser_err:${getUserError.message}`);
   }
 
-  const profile = await resolveAdminProfileForUser(supabase, user);
+  if (!user) {
+    redirectUnauthorized("no_session_user");
+  }
+
+  const { profile, reason } = await resolveAdminProfileForUser(supabase, user);
 
   if (!profile) {
-    redirect("/admin/login?error=unauthorized");
+    redirectUnauthorized(reason ?? "profile_not_found");
   }
 
   // Use service role client for server-enforced, role-scoped reads when available
