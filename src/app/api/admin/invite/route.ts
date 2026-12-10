@@ -1,9 +1,10 @@
+import { randomInt } from "crypto";
 import { NextResponse } from "next/server";
 import {
   requireAdminApiContext,
   writeAuditLog,
 } from "@/lib/supabase/server";
-import type { AdminTier } from "@/types/database";
+import type { AdminProfile, AdminTier } from "@/types/database";
 
 interface InviteRequestBody {
   email: string;
@@ -14,6 +15,64 @@ interface InviteRequestBody {
   canAdd: boolean;
   canEdit: boolean;
   canDelete: boolean;
+  initialPassword?: string;
+}
+
+const UPPER = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+const LOWER = "abcdefghjkmnpqrstuvwxyz";
+const DIGITS = "23456789";
+const SYMBOLS = "!@#$%&*?";
+const ALL_CHARS = UPPER + LOWER + DIGITS + SYMBOLS;
+
+function generateTemporaryPassword(length = 12): string {
+  const chars = [
+    UPPER[randomInt(UPPER.length)],
+    LOWER[randomInt(LOWER.length)],
+    DIGITS[randomInt(DIGITS.length)],
+    SYMBOLS[randomInt(SYMBOLS.length)],
+  ];
+  for (let i = chars.length; i < length; i++) {
+    chars.push(ALL_CHARS[randomInt(ALL_CHARS.length)]);
+  }
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join("");
+}
+
+async function findAuthUserIdByEmail(
+  adminClient: ReturnType<
+    typeof import("@/lib/supabase/server").createServiceRoleClient
+  >,
+  email: string
+): Promise<string | null> {
+  const target = email.toLowerCase();
+  let page = 1;
+  const perPage = 200;
+
+  while (true) {
+    const { data, error } = await adminClient.auth.admin.listUsers({
+      page,
+      perPage,
+    });
+
+    if (error || !data?.users?.length) {
+      return null;
+    }
+
+    const match = data.users.find(
+      (u) => u.email?.toLowerCase() === target
+    );
+    if (match) {
+      return match.id;
+    }
+
+    if (data.users.length < perPage) {
+      return null;
+    }
+    page += 1;
+  }
 }
 
 export async function POST(request: Request) {
@@ -37,6 +96,7 @@ export async function POST(request: Request) {
     const email = body.email?.trim().toLowerCase();
     const fullName = body.fullName?.trim();
     const targetTier = body.tier;
+    const suppliedPassword = body.initialPassword?.trim() ?? "";
 
     if (!email || !fullName || ![1, 2, 3, 4].includes(targetTier)) {
       return NextResponse.json(
@@ -44,6 +104,19 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
+
+    if (suppliedPassword && suppliedPassword.length < 8) {
+      return NextResponse.json(
+        {
+          error:
+            "Initial password must be at least 8 characters (or leave blank to auto-generate).",
+        },
+        { status: 400 }
+      );
+    }
+
+    const temporaryPassword =
+      suppliedPassword || generateTemporaryPassword(12);
 
     let resolvedClubId: string | null = null;
     let canAdd = Boolean(body.canAdd);
@@ -99,118 +172,146 @@ export async function POST(request: Request) {
           { status: 403 }
         );
       }
-      // Strictly ignore any club_id / clubId supplied in request body
       resolvedClubId = caller.club_id;
     } else {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    const siteUrl =
-      process.env.NEXT_PUBLIC_SITE_URL?.trim().replace(/\/+$/, "") ||
-      new URL(request.url).origin;
-    const redirectTo = `${siteUrl}/auth/callback?next=/admin`;
-
-    // Check if email already has an admin_profile
-    const { data: existingProfile } = await adminClient
+    // Prevent Tier 3 from modifying an existing higher-tier or cross-club admin
+    const { data: existingProfileData } = await adminClient
       .from("admin_profiles")
-      .select("id")
+      .select("*")
       .ilike("email", email)
       .maybeSingle();
 
-    if (existingProfile) {
-      return NextResponse.json(
-        { error: "An admin profile already exists for this email address." },
-        { status: 409 }
-      );
+    const existingProfile = existingProfileData as AdminProfile | null;
+
+    if (existingProfile && caller.tier === 3) {
+      if (
+        existingProfile.tier !== 4 ||
+        existingProfile.club_id !== caller.club_id
+      ) {
+        return NextResponse.json(
+          {
+            error:
+              "Forbidden: Cannot modify credentials for an admin outside your club Tier 4 scope.",
+          },
+          { status: 403 }
+        );
+      }
     }
 
-    // 1. Invite via Supabase Auth Admin API
+    // 1. Provision or update user directly in Supabase Auth (zero rate-limited emails)
     let authUserId: string | null = null;
-    let magicActionLink: string | null = null;
 
-    const { data: inviteData, error: inviteErr } =
-      await adminClient.auth.admin.inviteUserByEmail(email, {
-        redirectTo,
-        data: {
+    const { data: createdAuth, error: createAuthErr } =
+      await adminClient.auth.admin.createUser({
+        email,
+        password: temporaryPassword,
+        email_confirm: true,
+        user_metadata: {
           full_name: fullName,
           tier: targetTier,
         },
       });
 
-    if (inviteErr) {
-      const { data: linkData, error: linkErr } =
-        await adminClient.auth.admin.generateLink({
-          type: "magiclink",
-          email,
-          options: { redirectTo },
-        });
+    if (createAuthErr) {
+      const existingAuthId =
+        existingProfile?.user_id ??
+        (await findAuthUserIdByEmail(adminClient, email));
 
-      if (linkErr) {
+      if (!existingAuthId) {
         return NextResponse.json(
-          { error: `Auth invite failed: ${inviteErr.message}` },
-          { status: 500 }
+          { error: `Auth account creation failed: ${createAuthErr.message}` },
+          { status: 400 }
         );
       }
 
-      authUserId = linkData.user?.id ?? null;
-      magicActionLink = linkData.properties?.action_link ?? null;
+      const { data: updatedAuth, error: updateAuthErr } =
+        await adminClient.auth.admin.updateUserById(existingAuthId, {
+          password: temporaryPassword,
+          email_confirm: true,
+          user_metadata: {
+            full_name: fullName,
+            tier: targetTier,
+          },
+        });
+
+      if (updateAuthErr) {
+        return NextResponse.json(
+          { error: `Auth account update failed: ${updateAuthErr.message}` },
+          { status: 400 }
+        );
+      }
+
+      authUserId = updatedAuth.user?.id ?? existingAuthId;
     } else {
-      authUserId = inviteData.user?.id ?? null;
+      authUserId = createdAuth.user?.id ?? null;
     }
 
-    // 2. Insert admin_profiles record
-    const { data: insertedProfile, error: insertErr } = await adminClient
-      .from("admin_profiles")
-      .insert({
-        user_id: authUserId,
-        email,
-        full_name: fullName,
-        tier: targetTier,
-        club_id: resolvedClubId,
-        can_add: canAdd,
-        can_edit: canEdit,
-        can_delete: canDelete,
-        invited_by: caller.id,
-        is_active: true,
-      })
-      .select("*, club:clubs(*)")
-      .single();
+    // 2. Upsert admin_profiles record
+    const profilePayload = {
+      user_id: authUserId,
+      email,
+      full_name: fullName,
+      tier: targetTier,
+      club_id: resolvedClubId,
+      can_add: canAdd,
+      can_edit: canEdit,
+      can_delete: canDelete,
+      invited_by: caller.id,
+      is_active: true,
+    };
 
-    if (insertErr || !insertedProfile) {
+    const { data: upsertedProfile, error: upsertErr } = existingProfile
+      ? await adminClient
+          .from("admin_profiles")
+          .update(profilePayload)
+          .eq("id", existingProfile.id)
+          .select("*, club:clubs(*)")
+          .single()
+      : await adminClient
+          .from("admin_profiles")
+          .insert(profilePayload)
+          .select("*, club:clubs(*)")
+          .single();
+
+    if (upsertErr || !upsertedProfile) {
       return NextResponse.json(
         {
           error: `Failed to save admin profile: ${
-            insertErr?.message ?? "Unknown error"
+            upsertErr?.message ?? "Unknown error"
           }`,
         },
         { status: 500 }
       );
     }
 
-    // 3. Immutable audit log entry via service role client
+    // 3. Immutable audit log entry via service role client (never logs password)
     await writeAuditLog({
       adminClient,
       actor: caller,
       actionType: "INVITE_USER",
-      actionSummary: `Invited ${email} as Tier ${targetTier} admin`,
+      actionSummary: `${
+        existingProfile ? "Re-issued credentials for" : "Invited"
+      } ${email} as Tier ${targetTier} admin`,
       clubId: resolvedClubId,
       target: email,
       metadata: {
-        invited_profile_id: insertedProfile.id,
+        invited_profile_id: upsertedProfile.id,
         invited_email: email,
         invited_tier: targetTier,
         can_add: canAdd,
         can_edit: canEdit,
         can_delete: canDelete,
+        reissued: Boolean(existingProfile),
       },
     });
 
     return NextResponse.json({
-      profile: insertedProfile,
-      magicLink: magicActionLink,
-      message: magicActionLink
-        ? "Admin profile created and magic link generated."
-        : "Invitation email dispatched via Supabase Auth and RBAC profile created.",
+      ok: true,
+      profile: upsertedProfile,
+      temporaryPassword,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unexpected error";

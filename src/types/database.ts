@@ -25,7 +25,8 @@ export type AuditActionType =
   | "SOFT_DELETE_EVENT"
   | "RESTORE_EVENT"
   | "INVITE_USER"
-  | "MANAGE_CLUB";
+  | "MANAGE_CLUB"
+  | "CHANGE_PASSWORD";
 
 export interface Club {
   id: string;

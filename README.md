@@ -39,7 +39,8 @@ A full-stack, mobile-first Campus News & Events newsroom for **Amrita Vishwa Vid
    1. `supabase/migrations/001_initial_schema.sql` (tables, 4-tier RLS policies, auth user link trigger, and audit logbook schema)
    2. `supabase/migrations/002_storage_setup.sql` (creates `campus-media` bucket + club-scoped Storage RLS)
    3. `supabase/migrations/003_server_audit_immutability.sql` (drops duplicate triggers in favor of server-side API audit logging and blocks `UPDATE`/`DELETE` on `audit_logs`)
-   4. `supabase/seed.sql` (inserts 6 Amrita Chennai clubs + 7 realistic Upcoming & Completed demo threads)
+   4. `supabase/migrations/004_audit_change_password.sql` (adds `CHANGE_PASSWORD` to `audit_logs` action_type constraint)
+   5. `supabase/seed.sql` (inserts 6 Amrita Chennai clubs + 7 realistic Upcoming & Completed demo threads)
 3. Copy your credentials from **Project Settings -> API** into `.env.local`:
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`

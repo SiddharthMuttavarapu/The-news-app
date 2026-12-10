@@ -18,6 +18,8 @@ import {
   Copy,
   Check,
   Search,
+  KeyRound,
+  X,
 } from "lucide-react";
 import type {
   AdminProfile,
@@ -84,6 +86,7 @@ export function AdminDashboardClient({
   // Invite Form State
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteName, setInviteName] = useState("");
+  const [inviteInitialPassword, setInviteInitialPassword] = useState("");
   const [inviteTier, setInviteTier] = useState<AdminTier>(isTier1 ? 3 : 4);
   const [inviteClubId, setInviteClubId] = useState<string>(
     profile.club_id ?? initialClubs[0]?.id ?? ""
@@ -93,11 +96,19 @@ export function AdminDashboardClient({
   const [inviteCanDelete, setInviteCanDelete] = useState(false);
   const [inviting, setInviting] = useState(false);
   const [inviteResult, setInviteResult] = useState<{
-    message: string;
-    magicLink?: string | null;
+    email: string;
+    temporaryPassword: string;
   } | null>(null);
   const [inviteError, setInviteError] = useState<string | null>(null);
-  const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedCreds, setCopiedCreds] = useState(false);
+
+  // Change Password Modal State (All Tiers 1–4)
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
 
   // New Club Form State (Tier 1)
   const [clubName, setClubName] = useState("");
@@ -189,12 +200,14 @@ export function AdminDashboardClient({
     setInviting(true);
 
     try {
+      const submittedEmail = inviteEmail.trim().toLowerCase();
       const res = await fetch("/api/admin/invite", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          email: inviteEmail.trim(),
+          email: submittedEmail,
           fullName: inviteName.trim(),
+          initialPassword: inviteInitialPassword.trim() || undefined,
           tier: isTier3 ? 4 : inviteTier,
           clubId:
             (isTier3 ? profile.club_id : inviteTier === 3 || inviteTier === 4 ? inviteClubId : null),
@@ -210,19 +223,73 @@ export function AdminDashboardClient({
         setInviteError(data.error || "Invite failed.");
       } else {
         setInviteResult({
-          message: data.message,
-          magicLink: data.magicLink,
+          email: data.profile?.email ?? submittedEmail,
+          temporaryPassword: data.temporaryPassword,
         });
+        setCopiedCreds(false);
         if (data.profile) {
-          setManagedAdmins((prev) => [data.profile as AdminProfile, ...prev]);
+          const savedAdmin = data.profile as AdminProfile;
+          setManagedAdmins((prev) => {
+            const exists = prev.some((a) => a.id === savedAdmin.id);
+            if (exists) {
+              return prev.map((a) =>
+                a.id === savedAdmin.id ? savedAdmin : a
+              );
+            }
+            return [savedAdmin, ...prev];
+          });
         }
         setInviteEmail("");
         setInviteName("");
+        setInviteInitialPassword("");
       }
     } catch (err) {
       setInviteError(err instanceof Error ? err.message : "Request failed.");
     } finally {
       setInviting(false);
+    }
+  };
+
+  const handleChangePasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordError(null);
+    setPasswordSuccess(null);
+
+    if (newPassword.length < 8) {
+      setPasswordError("New password must be at least 8 characters.");
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setPasswordError("Passwords do not match.");
+      return;
+    }
+
+    setChangingPassword(true);
+    try {
+      const res = await fetch("/api/admin/change-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ newPassword }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        setPasswordError(data.error ?? "Failed to update password.");
+      } else {
+        setPasswordSuccess(
+          "Your password has been updated. Use your new password on next sign-in."
+        );
+        setNewPassword("");
+        setConfirmNewPassword("");
+      }
+    } catch (err) {
+      setPasswordError(
+        err instanceof Error ? err.message : "Failed to update password."
+      );
+    } finally {
+      setChangingPassword(false);
     }
   };
 
@@ -345,6 +412,23 @@ export function AdminDashboardClient({
                 <span>New Event</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setPasswordError(null);
+                setPasswordSuccess(null);
+                setPasswordModalOpen(true);
+              }}
+              className="font-mono-meta inline-flex items-center gap-1.5 border px-3.5 py-2 text-xs uppercase tracking-wider hover:opacity-80 cursor-pointer"
+              style={{
+                backgroundColor: "var(--bg-canvas)",
+                borderColor: "var(--border-hairline)",
+              }}
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              <span>Change Password</span>
+            </button>
 
             <button
               type="button"
@@ -592,28 +676,40 @@ export function AdminDashboardClient({
             )}
 
             {inviteResult && (
-              <div className="border border-emerald-400 bg-emerald-50 p-3 text-xs text-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200 space-y-2">
-                <p>{inviteResult.message}</p>
-                {inviteResult.magicLink && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText(inviteResult.magicLink!);
-                      setCopiedLink(true);
-                      setTimeout(() => setCopiedLink(false), 2000);
-                    }}
-                    className="font-mono-meta inline-flex items-center gap-1.5 border border-emerald-600 px-2.5 py-1 text-[10px] uppercase tracking-wider cursor-pointer"
-                  >
-                    {copiedLink ? (
-                      <Check className="h-3 w-3" />
-                    ) : (
-                      <Copy className="h-3 w-3" />
-                    )}
-                    <span>
-                      {copiedLink ? "Copied Invite Link" : "Copy One-Time Link"}
-                    </span>
-                  </button>
-                )}
+              <div className="border border-emerald-400 bg-emerald-50 p-3.5 text-xs text-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200 space-y-2.5">
+                <p className="font-mono-meta text-[11px] font-semibold uppercase tracking-wider">
+                  Account Provisioned · Ready to Sign In
+                </p>
+                <div className="font-mono-meta space-y-1 text-[11px] break-all">
+                  <p>
+                    <span className="opacity-75">Email: </span>
+                    <strong>{inviteResult.email}</strong>
+                  </p>
+                  <p>
+                    <span className="opacity-75">Temporary Password: </span>
+                    <code>{inviteResult.temporaryPassword}</code>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(
+                      `Email: ${inviteResult.email}\nTemporary Password: ${inviteResult.temporaryPassword}`
+                    );
+                    setCopiedCreds(true);
+                    setTimeout(() => setCopiedCreds(false), 2000);
+                  }}
+                  className="font-mono-meta inline-flex items-center gap-1.5 border border-emerald-600 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider cursor-pointer"
+                >
+                  {copiedCreds ? (
+                    <Check className="h-3 w-3" />
+                  ) : (
+                    <Copy className="h-3 w-3" />
+                  )}
+                  <span>
+                    {copiedCreds ? "Copied!" : "Copy Credentials"}
+                  </span>
+                </button>
               </div>
             )}
 
@@ -646,6 +742,24 @@ export function AdminDashboardClient({
                 onChange={(e) => setInviteEmail(e.target.value)}
                 placeholder="karthik@ch.students.amrita.edu"
                 className="w-full border px-3 py-2 text-sm focus:outline-none"
+                style={{
+                  backgroundColor: "var(--bg-canvas)",
+                  borderColor: "var(--border-hairline)",
+                }}
+              />
+            </div>
+
+            <div>
+              <label className="font-mono-meta mb-1 block text-[11px] uppercase tracking-wider">
+                Initial Password (auto-generated if blank)
+              </label>
+              <input
+                type="text"
+                value={inviteInitialPassword}
+                onChange={(e) => setInviteInitialPassword(e.target.value)}
+                placeholder="Leave blank for secure 12-char password"
+                minLength={8}
+                className="font-mono-meta w-full border px-3 py-2 text-xs focus:outline-none"
                 style={{
                   backgroundColor: "var(--bg-canvas)",
                   borderColor: "var(--border-hairline)",
@@ -1079,6 +1193,8 @@ export function AdminDashboardClient({
                 <option value="SOFT_DELETE_EVENT">SOFT_DELETE_EVENT</option>
                 <option value="RESTORE_EVENT">RESTORE_EVENT</option>
                 <option value="INVITE_USER">INVITE_USER</option>
+                <option value="MANAGE_CLUB">MANAGE_CLUB</option>
+                <option value="CHANGE_PASSWORD">CHANGE_PASSWORD</option>
               </select>
             </div>
           </div>
@@ -1209,6 +1325,125 @@ export function AdminDashboardClient({
             router.refresh();
           }}
         />
+      )}
+
+      {/* Self-Serve Change Password Modal (All Tiers 1–4) */}
+      {passwordModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div
+            className="news-card w-full max-w-md overflow-hidden"
+            style={{ backgroundColor: "var(--bg-card)" }}
+          >
+            <div
+              className="flex items-center justify-between border-b px-5 py-4"
+              style={{ borderColor: "var(--border-hairline)" }}
+            >
+              <div>
+                <span
+                  className="font-mono-meta block text-[10px] font-semibold uppercase tracking-[0.14em]"
+                  style={{ color: "var(--accent-crimson)" }}
+                >
+                  Account Security
+                </span>
+                <h2 className="font-display text-lg font-bold">
+                  Change Password
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPasswordModalOpen(false)}
+                className="border p-1.5 hover:opacity-75 cursor-pointer"
+                style={{ borderColor: "var(--border-hairline)" }}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleChangePasswordSubmit}
+              className="p-5 space-y-4"
+            >
+              <p
+                className="font-mono-meta text-[11px]"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Signed in as <strong>{profile.email}</strong>
+              </p>
+
+              {passwordError && (
+                <div className="border border-red-400 bg-red-50 p-3 text-xs text-red-800 dark:bg-red-950/30 dark:text-red-300">
+                  {passwordError}
+                </div>
+              )}
+
+              {passwordSuccess && (
+                <div className="border border-emerald-400 bg-emerald-50 p-3 text-xs text-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200">
+                  {passwordSuccess}
+                </div>
+              )}
+
+              <div>
+                <label className="font-mono-meta mb-1 block text-[11px] uppercase tracking-wider">
+                  New Password (min 8 characters) *
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="••••••••••••"
+                  className="w-full border px-3 py-2 text-sm focus:outline-none"
+                  style={{
+                    backgroundColor: "var(--bg-canvas)",
+                    borderColor: "var(--border-hairline)",
+                  }}
+                />
+              </div>
+
+              <div>
+                <label className="font-mono-meta mb-1 block text-[11px] uppercase tracking-wider">
+                  Confirm New Password *
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={confirmNewPassword}
+                  onChange={(e) => setConfirmNewPassword(e.target.value)}
+                  placeholder="••••••••••••"
+                  className="w-full border px-3 py-2 text-sm focus:outline-none"
+                  style={{
+                    backgroundColor: "var(--bg-canvas)",
+                    borderColor: "var(--border-hairline)",
+                  }}
+                />
+              </div>
+
+              <div
+                className="flex items-center justify-end gap-2.5 border-t pt-4"
+                style={{ borderColor: "var(--border-hairline)" }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setPasswordModalOpen(false)}
+                  className="font-mono-meta border px-4 py-2 text-xs uppercase tracking-wider cursor-pointer"
+                  style={{ borderColor: "var(--border-hairline)" }}
+                >
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  disabled={changingPassword}
+                  className="font-mono-meta px-5 py-2 text-xs font-semibold uppercase tracking-wider text-white transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                  style={{ backgroundColor: "var(--accent-crimson)" }}
+                >
+                  {changingPassword ? "Updating..." : "Update Password"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

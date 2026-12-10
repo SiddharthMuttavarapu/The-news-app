@@ -125,7 +125,8 @@ CREATE TABLE IF NOT EXISTS public.audit_logs (
       'SOFT_DELETE_EVENT',
       'RESTORE_EVENT',
       'INVITE_USER',
-      'MANAGE_CLUB'
+      'MANAGE_CLUB',
+      'CHANGE_PASSWORD'
     )
   ),
   action_summary TEXT NOT NULL,
