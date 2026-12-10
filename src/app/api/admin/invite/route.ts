@@ -4,8 +4,9 @@ import {
   createServiceRoleClient,
   isSupabaseAdminConfigured,
   isSupabaseServerConfigured,
+  resolveAdminProfileForUser,
 } from "@/lib/supabase/server";
-import type { AdminProfile, AdminTier } from "@/types/database";
+import type { AdminTier } from "@/types/database";
 
 interface InviteRequestBody {
   email: string;
@@ -40,21 +41,15 @@ export async function POST(request: Request) {
     }
 
     // Fetch caller's admin profile
-    const { data: callerProfile, error: profileError } = await supabase
-      .from("admin_profiles")
-      .select("*")
-      .eq("user_id", user.id)
-      .eq("is_active", true)
-      .maybeSingle();
+    const caller = await resolveAdminProfileForUser(supabase, user);
 
-    if (profileError || !callerProfile) {
+    if (!caller) {
       return NextResponse.json(
         { error: "Forbidden: No active admin profile found." },
         { status: 403 }
       );
     }
 
-    const caller = callerProfile as AdminProfile;
     const body = (await request.json()) as InviteRequestBody;
 
     const email = body.email?.trim().toLowerCase();

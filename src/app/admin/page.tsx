@@ -1,7 +1,10 @@
 import { redirect } from "next/navigation";
 import {
   createServerSupabase,
+  createServiceRoleClient,
+  isSupabaseAdminConfigured,
   isSupabaseServerConfigured,
+  resolveAdminProfileForUser,
 } from "@/lib/supabase/server";
 import type {
   AdminProfile,
@@ -27,28 +30,27 @@ export default async function AdminPage() {
     redirect("/admin/login");
   }
 
-  const { data: myProfileData } = await supabase
-    .from("admin_profiles")
-    .select("*, club:clubs(*)")
-    .eq("user_id", user.id)
-    .eq("is_active", true)
-    .maybeSingle();
+  const profile = await resolveAdminProfileForUser(supabase, user);
 
-  if (!myProfileData) {
+  if (!profile) {
     redirect("/admin/login?error=unauthorized");
   }
 
-  const profile = myProfileData as AdminProfile;
+  // Use service role client for server-enforced, role-scoped reads when available
+  // so SSR never fails silently on RLS; RBAC scoping below remains strictly enforced.
+  const db = isSupabaseAdminConfigured()
+    ? createServiceRoleClient()
+    : supabase;
 
   // Fetch master clubs
-  const { data: clubsData } = await supabase
+  const { data: clubsData } = await db
     .from("clubs")
     .select("*")
     .order("name", { ascending: true });
   const clubs = (clubsData ?? []) as Club[];
 
   // Fetch events scoped to role (Tier 1/2 see all; Tier 3/4 see only their club)
-  let eventsQuery = supabase
+  let eventsQuery = db
     .from("events")
     .select("*, club:clubs(*)")
     .order("event_date", { ascending: false });
@@ -63,12 +65,20 @@ export default async function AdminPage() {
   const { data: eventsData } = await eventsQuery;
   const events = (eventsData ?? []) as CampusEvent[];
 
-  // Fetch managed admins (RLS already enforces Tier 1 = all, Tier 3 = own club)
+  // Fetch managed admins (Tier 1 = all; Tier 3 = own club)
   let managedAdmins: AdminProfile[] = [];
-  if (profile.tier === 1 || profile.tier === 3) {
-    const { data: rosterData } = await supabase
+  if (profile.tier === 1) {
+    const { data: rosterData } = await db
       .from("admin_profiles")
       .select("*, club:clubs(*)")
+      .order("tier", { ascending: true })
+      .order("created_at", { ascending: false });
+    managedAdmins = (rosterData ?? []) as AdminProfile[];
+  } else if (profile.tier === 3 && profile.club_id) {
+    const { data: rosterData } = await db
+      .from("admin_profiles")
+      .select("*, club:clubs(*)")
+      .eq("club_id", profile.club_id)
       .order("tier", { ascending: true })
       .order("created_at", { ascending: false });
     managedAdmins = (rosterData ?? []) as AdminProfile[];
@@ -78,7 +88,7 @@ export default async function AdminPage() {
   // Never queried or serialized for Tier 2, Tier 3, or Tier 4.
   let auditLogs: AuditLog[] | undefined = undefined;
   if (profile.tier === 1) {
-    const { data: logsData } = await supabase
+    const { data: logsData } = await db
       .from("audit_logs")
       .select("*, club:clubs(*)")
       .order("created_at", { ascending: false })
@@ -96,4 +106,3 @@ export default async function AdminPage() {
     />
   );
 }
-

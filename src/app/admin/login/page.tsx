@@ -43,8 +43,8 @@ function AdminLoginForm() {
         return;
       }
 
-      router.push("/admin");
       router.refresh();
+      router.push("/admin");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Authentication failed.");
       setLoading(false);
