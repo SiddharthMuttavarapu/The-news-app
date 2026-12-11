@@ -39,7 +39,7 @@ export const getPublicEvents = cache(async (): Promise<CampusEvent[]> => {
       .from("events")
       .select("*, club:clubs(*)")
       .eq("is_deleted", false)
-      .order("event_date", { ascending: false });
+      .order("created_at", { ascending: false });
 
     if (error || !data) {
       return [];

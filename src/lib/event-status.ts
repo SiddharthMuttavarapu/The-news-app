@@ -123,79 +123,53 @@ export interface FeedItem {
 }
 
 /**
- * Orders the Main Page (/) Live Feed:
- * 1. Fresh Recaps published within the last 72h (pushed to top, newest first)
- * 2. Upcoming events (soonest event_date first)
- * 3. Older Recaps (newest recap_published_at first)
+ * Computes the effective dispatch activity timestamp (ms) for homepage feed sorting.
+ * Uses the newest of `recap_published_at` / `updated_at` (when a recap is published)
+ * and `created_at`, so newly created events or freshly published recaps always
+ * jump to position #1 instead of being buried behind older seeded posts.
+ */
+export function getEffectiveDispatchTimestamp(event: CampusEvent): number {
+  const createdMs = new Date(event.created_at).getTime();
+  if (!event.has_recap) {
+    return createdMs;
+  }
+  const recapMs = new Date(
+    event.recap_published_at ?? event.updated_at
+  ).getTime();
+  const updatedMs = new Date(event.updated_at).getTime();
+  return Math.max(createdMs, recapMs, updatedMs);
+}
+
+/**
+ * Orders the Main Page (/) Live Feed by latest dispatch activity descending,
+ * with event_date as a secondary tie-breaker.
  */
 export function buildLiveFeed(
   events: CampusEvent[],
   now: Date = new Date()
 ): FeedItem[] {
   const nowMs = now.getTime();
-  const freshThresholdMs = 72 * 60 * 60 * 1000;
 
-  const freshRecaps: CampusEvent[] = [];
-  const upcoming: CampusEvent[] = [];
-  const archiveRecaps: CampusEvent[] = [];
+  const activePulses = events.filter((ev) => {
+    if (ev.is_deleted) return false;
+    if (ev.has_recap) return true;
+    return new Date(ev.event_date).getTime() >= nowMs;
+  });
 
-  for (const ev of events) {
-    if (ev.is_deleted) continue;
+  activePulses.sort((a, b) => {
+    const diff =
+      getEffectiveDispatchTimestamp(b) - getEffectiveDispatchTimestamp(a);
+    if (diff !== 0) return diff;
+    return new Date(a.event_date).getTime() - new Date(b.event_date).getTime();
+  });
 
-    if (ev.has_recap) {
-      const recapMs = new Date(
-        ev.recap_published_at ?? ev.updated_at
-      ).getTime();
-      if (nowMs - recapMs <= freshThresholdMs) {
-        freshRecaps.push(ev);
-      } else {
-        archiveRecaps.push(ev);
-      }
-      continue;
-    }
-
-    const eventMs = new Date(ev.event_date).getTime();
-    if (eventMs >= nowMs) {
-      upcoming.push(ev);
-    }
-  }
-
-  freshRecaps.sort(
-    (a, b) =>
-      new Date(b.recap_published_at ?? b.updated_at).getTime() -
-      new Date(a.recap_published_at ?? a.updated_at).getTime()
-  );
-
-  upcoming.sort(
-    (a, b) =>
-      new Date(a.event_date).getTime() - new Date(b.event_date).getTime()
-  );
-
-  archiveRecaps.sort(
-    (a, b) =>
-      new Date(b.recap_published_at ?? b.updated_at).getTime() -
-      new Date(a.recap_published_at ?? a.updated_at).getTime()
-  );
-
-  return [
-    ...freshRecaps.map((event) => ({
-      event,
-      kind: "recap" as const,
-      status: computeEventStatus(event, now),
-      href: `/events/${event.slug}?view=recap`,
-    })),
-    ...upcoming.map((event) => ({
-      event,
-      kind: "upcoming" as const,
-      status: computeEventStatus(event, now),
-      href: `/events/${event.slug}`,
-    })),
-    ...archiveRecaps.map((event) => ({
-      event,
-      kind: "recap" as const,
-      status: computeEventStatus(event, now),
-      href: `/events/${event.slug}?view=recap`,
-    })),
-  ];
+  return activePulses.map((event) => ({
+    event,
+    kind: event.has_recap ? ("recap" as const) : ("upcoming" as const),
+    status: computeEventStatus(event, now),
+    href: event.has_recap
+      ? `/events/${event.slug}?view=recap`
+      : `/events/${event.slug}`,
+  }));
 }
 

@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import {
   requireAdminApiContext,
@@ -173,6 +174,10 @@ export async function PATCH(
       },
     });
 
+    revalidatePath("/");
+    revalidatePath("/explore");
+    revalidatePath(`/events/${updatedEvent.slug}`);
+
     return NextResponse.json({ event: updatedEvent });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to update event.";
@@ -256,6 +261,10 @@ export async function DELETE(
         is_deleted: true,
       },
     });
+
+    revalidatePath("/");
+    revalidatePath("/explore");
+    revalidatePath(`/events/${existingEvent.slug}`);
 
     return NextResponse.json({ ok: true, deleted_at: deletedAt });
   } catch (err) {

@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import {
   requireAdminApiContext,
@@ -137,6 +138,10 @@ export async function POST(request: Request) {
         has_recap: createdEvent.has_recap,
       },
     });
+
+    revalidatePath("/");
+    revalidatePath("/explore");
+    revalidatePath(`/events/${createdEvent.slug}`);
 
     return NextResponse.json({ event: createdEvent }, { status: 201 });
   } catch (err) {
